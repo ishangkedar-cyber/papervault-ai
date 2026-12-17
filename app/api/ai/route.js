@@ -5,13 +5,13 @@ export async function POST(req) {
   try {
     const {
       action,
-      board = "CBSE", // e.g. "CBSE", "ICSE", "Maharashtra State Board (SSC)", "IB", "IGCSE"
-      term = "Term 1", // e.g. "Term 1", "Term 2", "Term 3", "Midterm 1", "Midterm 2", "Prelims"
+      board = "CBSE",
+      term = "Term 1",
       schoolName,
       grade,
       subject,
       paperText,
-      images, // Array of { base64, mimeType }
+      images,
       pastPapers,
     } = await req.json();
 
