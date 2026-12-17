@@ -19,6 +19,9 @@ import {
   Layers,
   ArrowLeft,
   Image as ImageIcon,
+  X,
+  Copy,
+  Check,
 } from "lucide-react";
 
 export default function PaperVaultApp() {
@@ -29,19 +32,19 @@ export default function PaperVaultApp() {
   const [selectedSchool, setSelectedSchool] = useState(null);
   const [selectedPaper, setSelectedPaper] = useState(null);
   const [subjectFilter, setSubjectFilter] = useState("All");
+  const [copiedId, setCopiedId] = useState(null);
 
   // Add School Form
   const [newSchoolName, setNewSchoolName] = useState("");
   const [newSchoolCity, setNewSchoolCity] = useState("");
   const [newSchoolBoard, setNewSchoolBoard] = useState("CBSE");
 
-  // Upload Paper Form
+  // Upload Paper Form (now supports multiple photos!)
   const [uploadSchoolId, setUploadSchoolId] = useState("");
   const [grade, setGrade] = useState("10");
   const [subject, setSubject] = useState("");
   const [paperText, setPaperText] = useState("");
-  const [imageFile, setImageFile] = useState(null);
-  const [imagePreview, setImagePreview] = useState(null);
+  const [imageFiles, setImageFiles] = useState([]); // Array of { file, preview }
   const [loading, setLoading] = useState(false);
 
   // Predictor State
@@ -84,37 +87,73 @@ export default function PaperVaultApp() {
     setActiveTab("browse");
   };
 
-  const handleFileChange = (file) => {
-    setImageFile(file || null);
-    if (file) {
-      const url = URL.createObjectURL(file);
-      setImagePreview(url);
-    } else {
-      setImagePreview(null);
-    }
+  // Add multiple photos to the queue
+  const handleFilesChange = (e) => {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+    const newItems = files.map((file) => ({
+      file,
+      preview: URL.createObjectURL(file),
+    }));
+    setImageFiles((prev) => [...prev, ...newItems]);
+    e.target.value = "";
   };
 
-  const fileToBase64 = (file) =>
+  const removeImage = (index) => {
+    setImageFiles((prev) => {
+      URL.revokeObjectURL(prev[index].preview);
+      return prev.filter((_, i) => i !== index);
+    });
+  };
+
+  // Auto-enhance & compress photo (sharper text for OCR, smaller upload)
+  const enhanceAndConvertToBase64 = (file) =>
     new Promise((resolve, reject) => {
       const reader = new FileReader();
-      reader.readAsDataURL(file);
-      reader.onload = () => resolve(reader.result.split(",")[1]);
+      reader.onload = (ev) => {
+        const img = new window.Image();
+        img.onload = () => {
+          const maxDim = 1600;
+          let { width, height } = img;
+          if (width > maxDim || height > maxDim) {
+            if (width > height) {
+              height = Math.round((height * maxDim) / width);
+              width = maxDim;
+            } else {
+              width = Math.round((width * maxDim) / height);
+              height = maxDim;
+            }
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext("2d");
+          // Slight contrast & grayscale boost so paper text pops cleanly
+          ctx.filter = "contrast(1.15) brightness(1.05)";
+          ctx.drawImage(img, 0, 0, width, height);
+          const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+          resolve({
+            base64: dataUrl.split(",")[1],
+            mimeType: "image/jpeg",
+          });
+        };
+        img.onerror = reject;
+        img.src = ev.target.result;
+      };
       reader.onerror = reject;
+      reader.readAsDataURL(file);
     });
 
   const handleUploadPaper = async (e) => {
     e.preventDefault();
     const school = schools.find((s) => s.id === uploadSchoolId);
-    if (!school || !subject.trim() || (!paperText.trim() && !imageFile)) return;
+    if (!school || !subject.trim() || (!paperText.trim() && imageFiles.length === 0)) return;
 
     setLoading(true);
     try {
-      let imageBase64 = null;
-      let mimeType = null;
-      if (imageFile) {
-        imageBase64 = await fileToBase64(imageFile);
-        mimeType = imageFile.type;
-      }
+      const images = await Promise.all(
+        imageFiles.map((item) => enhanceAndConvertToBase64(item.file))
+      );
 
       const res = await fetch("/api/ai", {
         method: "POST",
@@ -125,8 +164,7 @@ export default function PaperVaultApp() {
           grade,
           subject,
           paperText,
-          imageBase64,
-          mimeType,
+          images,
         }),
       });
 
@@ -140,6 +178,7 @@ export default function PaperVaultApp() {
         grade,
         subject: subject.trim(),
         examTitle: data.examTitle || `${subject} Exam`,
+        extractedRawText: data.extractedRawText || "",
         questions: data.questions || [],
         createdAt: new Date().toLocaleDateString(),
       };
@@ -147,8 +186,8 @@ export default function PaperVaultApp() {
       const updated = [newPaper, ...papers];
       savePapers(updated);
       setPaperText("");
-      setImageFile(null);
-      setImagePreview(null);
+      imageFiles.forEach((item) => URL.revokeObjectURL(item.preview));
+      setImageFiles([]);
       setSelectedSchool(school);
       setSelectedPaper(newPaper);
       setSubjectFilter("All");
@@ -158,6 +197,17 @@ export default function PaperVaultApp() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleCopyText = (paper) => {
+    const textToCopy =
+      paper.extractedRawText ||
+      paper.questions
+        .map((q) => `Q${q.qNum} (${q.marks} Marks): ${q.questionText}`)
+        .join("\n\n");
+    navigator.clipboard.writeText(textToCopy);
+    setCopiedId(paper.id);
+    setTimeout(() => setCopiedId(null), 2000);
   };
 
   const handlePredictPaper = async (school, filteredSchoolPapers) => {
@@ -205,7 +255,6 @@ export default function PaperVaultApp() {
       ? allSchoolPapers
       : allSchoolPapers.filter((p) => p.subject === subjectFilter);
 
-  // Calculate Topic Weightage DNA from uploaded papers
   const topicCounts = {};
   visibleSchoolPapers.forEach((p) => {
     p.questions?.forEach((q) => {
@@ -220,10 +269,9 @@ export default function PaperVaultApp() {
 
   return (
     <div className="min-h-screen bg-[#070b14] text-slate-100 flex flex-col selection:bg-indigo-500 selection:text-white">
-      {/* Ambient Top Glow */}
       <div className="pointer-events-none fixed inset-x-0 top-0 h-80 bg-gradient-to-b from-indigo-600/15 via-purple-600/5 to-transparent blur-3xl" />
 
-      {/* Glass Navbar */}
+      {/* Navbar */}
       <header className="sticky top-0 z-20 border-b border-white/10 bg-[#070b14]/80 backdrop-blur-xl">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-4">
           <div
@@ -287,7 +335,7 @@ export default function PaperVaultApp() {
       </header>
 
       <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 py-8 flex-1 relative z-10">
-        {/* ================= ADD SCHOOL TAB ================= */}
+        {/* ADD SCHOOL TAB */}
         {activeTab === "add-school" && (
           <div className="max-w-md mx-auto bg-slate-900/70 backdrop-blur-xl border border-white/10 rounded-3xl p-7 shadow-2xl">
             <div className="w-12 h-12 rounded-2xl bg-indigo-500/20 border border-indigo-500/30 flex items-center justify-center mb-4">
@@ -351,7 +399,7 @@ export default function PaperVaultApp() {
           </div>
         )}
 
-        {/* ================= UPLOAD PAPER TAB ================= */}
+        {/* UPLOAD PAPER TAB (MULTI-PHOTO) */}
         {activeTab === "upload" && (
           <div className="max-w-2xl mx-auto bg-slate-900/70 backdrop-blur-xl border border-white/10 rounded-3xl p-7 shadow-2xl">
             <div className="flex items-center gap-3 mb-2">
@@ -359,9 +407,9 @@ export default function PaperVaultApp() {
                 <Sparkles className="w-5 h-5 text-emerald-400" />
               </div>
               <div>
-                <h2 className="text-xl font-bold">Upload Exam Paper</h2>
+                <h2 className="text-xl font-bold">Upload Exam Paper (Multi-Page)</h2>
                 <p className="text-xs text-slate-400">
-                  Snap a photo or paste text—Gemini extracts every question and builds an Answer Bank.
+                  Add multiple photos — AI ignores backgrounds/edges, extracts all clean text, and solves every question.
                 </p>
               </div>
             </div>
@@ -425,34 +473,52 @@ export default function PaperVaultApp() {
                   </div>
                 </div>
 
-                {/* Drag & Drop Style Photo Upload Box */}
+                {/* Multi-Photo Upload Box */}
                 <div>
                   <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
-                    Option A: Upload Question Paper Photo
+                    Option A: Upload Multiple Photos ({imageFiles.length} added)
                   </label>
-                  <label className="flex flex-col items-center justify-center w-full h-32 border-2 border-dashed border-white/15 hover:border-emerald-500/50 rounded-2xl bg-slate-950/60 cursor-pointer transition overflow-hidden relative">
-                    {imagePreview ? (
-                      <div className="flex items-center gap-4 px-4">
-                        <img src={imagePreview} alt="Preview" className="h-24 w-24 object-cover rounded-lg border border-white/10" />
-                        <div className="text-left">
-                          <p className="text-sm font-medium text-emerald-400">{imageFile?.name}</p>
-                          <p className="text-xs text-slate-400">Click to change photo</p>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="flex flex-col items-center text-center px-4">
-                        <ImageIcon className="w-7 h-7 text-slate-400 mb-1.5" />
-                        <span className="text-sm font-medium text-slate-300">Click to upload photo of exam sheet</span>
-                        <span className="text-xs text-slate-500">JPG, PNG, or WEBP supported</span>
-                      </div>
-                    )}
+                  <label className="flex flex-col items-center justify-center w-full py-6 border-2 border-dashed border-white/15 hover:border-emerald-500/50 rounded-2xl bg-slate-950/60 cursor-pointer transition">
+                    <ImageIcon className="w-7 h-7 text-emerald-400 mb-1.5" />
+                    <span className="text-sm font-medium text-slate-200">
+                      Click to add exam page photos (multiple allowed)
+                    </span>
+                    <span className="text-xs text-slate-500 mt-0.5">
+                      Auto-enhanced for crisp text extraction • Backgrounds ignored by AI
+                    </span>
                     <input
                       type="file"
                       accept="image/*"
-                      onChange={(e) => handleFileChange(e.target.files?.[0])}
+                      multiple
+                      onChange={handleFilesChange}
                       className="hidden"
                     />
                   </label>
+
+                  {/* Previews Grid */}
+                  {imageFiles.length > 0 && (
+                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-3 mt-3">
+                      {imageFiles.map((item, idx) => (
+                        <div key={idx} className="relative group rounded-xl overflow-hidden border border-white/15 bg-slate-950">
+                          <img
+                            src={item.preview}
+                            alt={`Page ${idx + 1}`}
+                            className="h-24 w-full object-cover"
+                          />
+                          <span className="absolute bottom-1 left-1 text-[10px] font-bold bg-black/75 text-white px-1.5 py-0.5 rounded">
+                            Page {idx + 1}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => removeImage(idx)}
+                            className="absolute top-1 right-1 bg-red-600 hover:bg-red-500 text-white p-1 rounded-full shadow"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div>
@@ -460,10 +526,10 @@ export default function PaperVaultApp() {
                     Option B: Or Paste Question Paper Text
                   </label>
                   <textarea
-                    rows={5}
+                    rows={4}
                     value={paperText}
                     onChange={(e) => setPaperText(e.target.value)}
-                    placeholder="Paste your exam questions here..."
+                    placeholder="Paste extra questions or the full paper text here..."
                     className="w-full bg-slate-950/80 border border-white/10 rounded-2xl p-4 text-sm focus:outline-none focus:border-indigo-500 transition"
                   />
                 </div>
@@ -475,11 +541,11 @@ export default function PaperVaultApp() {
                 >
                   {loading ? (
                     <>
-                      <Loader2 className="w-5 h-5 animate-spin" /> AI is reading paper & building Answer Bank...
+                      <Loader2 className="w-5 h-5 animate-spin" /> Reading {imageFiles.length || ""} page(s) & building Answer Bank...
                     </>
                   ) : (
                     <>
-                      <Sparkles className="w-5 h-5" /> Upload & Generate AI Answer Bank
+                      <Sparkles className="w-5 h-5" /> Extract Text & Generate AI Answer Bank
                     </>
                   )}
                 </button>
@@ -488,10 +554,9 @@ export default function PaperVaultApp() {
           </div>
         )}
 
-        {/* ================= BROWSE SCHOOLS DIRECTORY ================= */}
+        {/* BROWSE SCHOOLS DIRECTORY */}
         {activeTab === "browse" && !selectedSchool && (
           <div>
-            {/* Hero Banner */}
             <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-950/90 via-slate-900 to-purple-950/60 border border-white/10 p-8 sm:p-10 mb-8 shadow-2xl">
               <div className="max-w-2xl">
                 <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/20 border border-indigo-400/30 text-indigo-300 text-xs font-semibold mb-4">
@@ -504,7 +569,6 @@ export default function PaperVaultApp() {
                   Find past question papers from your exact school, study instant AI-generated step-by-step Answer Banks, and generate predicted mock exams tailored to your teachers&apos; pattern.
                 </p>
 
-                {/* Search & Quick CTA */}
                 <div className="flex flex-col sm:flex-row gap-3">
                   <div className="relative flex-1">
                     <Search className="w-4 h-4 text-slate-400 absolute left-4 top-3.5" />
@@ -525,7 +589,6 @@ export default function PaperVaultApp() {
                 </div>
               </div>
 
-              {/* Live Stats Pill Bar */}
               <div className="flex flex-wrap gap-6 mt-8 pt-6 border-t border-white/10 text-xs text-slate-400">
                 <div>
                   <span className="text-white font-bold text-base mr-1.5">{schools.length}</span> Schools Registered
@@ -542,7 +605,6 @@ export default function PaperVaultApp() {
               </div>
             </div>
 
-            {/* Schools Grid */}
             {schools.length === 0 ? (
               <div className="text-center py-16 bg-slate-900/40 border border-dashed border-white/15 rounded-3xl">
                 <div className="w-14 h-14 rounded-2xl bg-indigo-500/15 border border-indigo-500/25 flex items-center justify-center mx-auto mb-4">
@@ -600,7 +662,7 @@ export default function PaperVaultApp() {
           </div>
         )}
 
-        {/* ================= SELECTED SCHOOL WORKSPACE ================= */}
+        {/* SELECTED SCHOOL WORKSPACE */}
         {activeTab === "browse" && selectedSchool && (
           <div>
             <button
@@ -614,7 +676,6 @@ export default function PaperVaultApp() {
               <ArrowLeft className="w-4 h-4" /> Back to School Directory
             </button>
 
-            {/* School Header Card */}
             <div className="bg-gradient-to-r from-slate-900 via-slate-900 to-indigo-950/50 border border-white/10 rounded-3xl p-6 sm:p-7 mb-6 flex flex-wrap items-center justify-between gap-4 shadow-xl">
               <div>
                 <div className="flex items-center gap-2.5 mb-1">
@@ -651,7 +712,6 @@ export default function PaperVaultApp() {
               </div>
             </div>
 
-            {/* Subject Filter Pills + Topic Weightage DNA */}
             {allSchoolPapers.length > 0 && (
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 mb-6">
                 <div className="lg:col-span-2 bg-slate-900/60 border border-white/10 rounded-2xl p-4 flex flex-wrap items-center gap-2">
@@ -676,7 +736,6 @@ export default function PaperVaultApp() {
                   ))}
                 </div>
 
-                {/* Chapter Weightage Mini Analytics */}
                 {topTopics.length > 0 && (
                   <div className="bg-slate-900/60 border border-white/10 rounded-2xl p-4">
                     <div className="text-xs font-semibold uppercase tracking-wider text-indigo-300 mb-2.5 flex items-center gap-1.5">
@@ -706,7 +765,6 @@ export default function PaperVaultApp() {
               </div>
             )}
 
-            {/* AI PREDICTED MOCK EXAM PANEL */}
             {prediction && (
               <div className="bg-gradient-to-b from-indigo-950/50 to-slate-900/90 border border-indigo-500/40 rounded-3xl p-6 sm:p-7 mb-8 shadow-2xl">
                 <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
@@ -752,7 +810,6 @@ export default function PaperVaultApp() {
               </div>
             )}
 
-            {/* PAPERS SPLIT VIEW */}
             {visibleSchoolPapers.length === 0 ? (
               <div className="text-center py-14 bg-slate-900/40 border border-dashed border-white/15 rounded-3xl">
                 <p className="text-slate-400 text-sm mb-4">No papers uploaded for {selectedSchool.name} yet.</p>
@@ -768,7 +825,6 @@ export default function PaperVaultApp() {
               </div>
             ) : (
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                {/* Left Column: Paper Selector */}
                 <div className="lg:col-span-4 space-y-3">
                   <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider px-1">
                     Solved Papers ({visibleSchoolPapers.length})
@@ -795,7 +851,6 @@ export default function PaperVaultApp() {
                   ))}
                 </div>
 
-                {/* Right Column: AI Answer Bank Viewer */}
                 <div className="lg:col-span-8">
                   {selectedPaper ? (
                     <div className="bg-slate-900/80 border border-white/10 rounded-3xl p-6 sm:p-7 shadow-xl">
@@ -808,9 +863,25 @@ export default function PaperVaultApp() {
                             Class {selectedPaper.grade} • {selectedPaper.examTitle}
                           </p>
                         </div>
-                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 px-3 py-1.5 rounded-full">
-                          <CheckCircle2 className="w-3.5 h-3.5" /> Step-by-Step Solutions
-                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            onClick={() => handleCopyText(selectedPaper)}
+                            className="inline-flex items-center gap-1.5 text-xs font-semibold bg-white/10 hover:bg-white/15 border border-white/10 px-3 py-1.5 rounded-full transition"
+                          >
+                            {copiedId === selectedPaper.id ? (
+                              <>
+                                <Check className="w-3.5 h-3.5 text-emerald-400" /> Copied!
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5" /> Copy All Questions
+                              </>
+                            )}
+                          </button>
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 px-3 py-1.5 rounded-full">
+                            <CheckCircle2 className="w-3.5 h-3.5" /> Step-by-Step
+                          </span>
+                        </div>
                       </div>
 
                       <div className="space-y-4">
