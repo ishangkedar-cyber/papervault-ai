@@ -23,6 +23,7 @@ import {
   Copy,
   Check,
 } from "lucide-react";
+import { supabase } from "../lib/supabase";
 
 const TERMS_BY_BOARD = {
   CBSE: ["Midterm 1", "Term 1", "Midterm 2", "Term 2", "Pre-Board"],
@@ -34,6 +35,7 @@ const TERMS_BY_BOARD = {
 export default function PaperVaultApp() {
   const [schools, setSchools] = useState([]);
   const [papers, setPapers] = useState([]);
+  const [dbLoading, setDbLoading] = useState(true);
   const [activeTab, setActiveTab] = useState("browse");
   const [search, setSearch] = useState("");
   const [selectedSchool, setSelectedSchool] = useState(null);
@@ -46,13 +48,13 @@ export default function PaperVaultApp() {
   const [newSchoolCity, setNewSchoolCity] = useState("");
   const [newSchoolBoard, setNewSchoolBoard] = useState("CBSE");
 
-  // Upload Paper Form (supports multiple photos + term!)
+  // Upload Paper Form
   const [uploadSchoolId, setUploadSchoolId] = useState("");
   const [grade, setGrade] = useState("10");
   const [subject, setSubject] = useState("");
   const [term, setTerm] = useState("Term 1");
   const [paperText, setPaperText] = useState("");
-  const [imageFiles, setImageFiles] = useState([]); // Array of { file, preview }
+  const [imageFiles, setImageFiles] = useState([]);
   const [loading, setLoading] = useState(false);
 
   // Predictor State
@@ -60,24 +62,53 @@ export default function PaperVaultApp() {
   const [predicting, setPredicting] = useState(false);
   const [showPredAnswers, setShowPredAnswers] = useState(false);
 
+  // Load schools & papers from Supabase (with localStorage fallback)
   useEffect(() => {
-    const savedSchools = JSON.parse(localStorage.getItem("pv_schools") || "[]");
-    const savedPapers = JSON.parse(localStorage.getItem("pv_papers") || "[]");
-    setSchools(savedSchools);
-    setPapers(savedPapers);
+    async function loadData() {
+      setDbLoading(true);
+      try {
+        if (supabase) {
+          const [{ data: dbSchools, error: sErr }, { data: dbPapers, error: pErr }] =
+            await Promise.all([
+              supabase.from("schools").select("*").order("created_at", { ascending: false }),
+              supabase.from("papers").select("*").order("created_at", { ascending: false }),
+            ]);
+
+          if (!sErr && !pErr && dbSchools && dbPapers) {
+            setSchools(dbSchools);
+            setPapers(
+              dbPapers.map((p) => ({
+                id: p.id,
+                schoolId: p.school_id,
+                schoolName: p.school_name,
+                board: p.board,
+                term: p.term,
+                grade: p.grade,
+                subject: p.subject,
+                examTitle: p.exam_title,
+                extractedRawText: p.extracted_raw_text,
+                questions: p.questions || [],
+                createdAt: p.created_at
+                  ? new Date(p.created_at).toLocaleDateString()
+                  : new Date().toLocaleDateString(),
+              }))
+            );
+            setDbLoading(false);
+            return;
+          }
+        }
+      } catch (err) {
+        console.error("Supabase load fallback:", err);
+      }
+      const savedSchools = JSON.parse(localStorage.getItem("pv_schools") || "[]");
+      const savedPapers = JSON.parse(localStorage.getItem("pv_papers") || "[]");
+      setSchools(savedSchools);
+      setPapers(savedPapers);
+      setDbLoading(false);
+    }
+    loadData();
   }, []);
 
-  const saveSchools = (updated) => {
-    setSchools(updated);
-    localStorage.setItem("pv_schools", JSON.stringify(updated));
-  };
-
-  const savePapers = (updated) => {
-    setPapers(updated);
-    localStorage.setItem("pv_papers", JSON.stringify(updated));
-  };
-
-  // Auto-update term options when selected upload school changes
   const uploadSchool = schools.find((s) => s.id === uploadSchoolId) || selectedSchool;
   const activeBoard = uploadSchool?.board || "CBSE";
   const termOptions = TERMS_BY_BOARD[activeBoard] || TERMS_BY_BOARD.CBSE;
@@ -88,7 +119,7 @@ export default function PaperVaultApp() {
     }
   }, [activeBoard, term, termOptions]);
 
-  const handleAddSchool = (e) => {
+  const handleAddSchool = async (e) => {
     e.preventDefault();
     if (!newSchoolName.trim() || !newSchoolCity.trim()) return;
     const school = {
@@ -97,8 +128,16 @@ export default function PaperVaultApp() {
       city: newSchoolCity.trim(),
       board: newSchoolBoard,
     };
-    const updated = [...schools, school];
-    saveSchools(updated);
+
+    const updated = [school, ...schools];
+    setSchools(updated);
+    localStorage.setItem("pv_schools", JSON.stringify(updated));
+
+    if (supabase) {
+      const { error } = await supabase.from("schools").insert([school]);
+      if (error) console.error("Supabase school insert error:", error);
+    }
+
     setNewSchoolName("");
     setNewSchoolCity("");
     setUploadSchoolId(school.id);
@@ -106,7 +145,6 @@ export default function PaperVaultApp() {
     setActiveTab("browse");
   };
 
-  // Add multiple photos to the queue
   const handleFilesChange = (e) => {
     const files = Array.from(e.target.files || []);
     if (!files.length) return;
@@ -125,7 +163,6 @@ export default function PaperVaultApp() {
     });
   };
 
-  // Auto-enhance & compress photo (sharper text for OCR, faster upload)
   const enhanceAndConvertToBase64 = (file) =>
     new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -206,7 +243,27 @@ export default function PaperVaultApp() {
       };
 
       const updated = [newPaper, ...papers];
-      savePapers(updated);
+      setPapers(updated);
+      localStorage.setItem("pv_papers", JSON.stringify(updated));
+
+      if (supabase) {
+        const { error } = await supabase.from("papers").insert([
+          {
+            id: newPaper.id,
+            school_id: newPaper.schoolId,
+            school_name: newPaper.schoolName,
+            board: newPaper.board,
+            term: newPaper.term,
+            grade: newPaper.grade,
+            subject: newPaper.subject,
+            exam_title: newPaper.examTitle,
+            extracted_raw_text: newPaper.extractedRawText,
+            questions: newPaper.questions,
+          },
+        ]);
+        if (error) console.error("Supabase paper insert error:", error);
+      }
+
       setPaperText("");
       imageFiles.forEach((item) => URL.revokeObjectURL(item.preview));
       setImageFiles([]);
@@ -288,7 +345,6 @@ export default function PaperVaultApp() {
     });
   });
   const totalTopicMarks = Object.values(topicCounts).reduce((a, b) => a + b, 0);
-  // Shows ALL chapters found (up to 12) instead of cutting off at 4
   const topTopics = Object.entries(topicCounts)
     .sort((a, b) => b[1] - a[1])
     .slice(0, 12);
@@ -318,7 +374,7 @@ export default function PaperVaultApp() {
                   PaperVault AI
                 </h1>
                 <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
-                  Beta
+                  Live
                 </span>
               </div>
               <p className="text-xs text-slate-400">School Exam Archive & AI Predictor</p>
@@ -361,6 +417,12 @@ export default function PaperVaultApp() {
       </header>
 
       <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 py-8 flex-1 relative z-10">
+        {dbLoading && activeTab === "browse" && (
+          <div className="flex items-center justify-center py-20 text-slate-400 text-sm gap-2">
+            <Loader2 className="w-5 h-5 animate-spin text-indigo-400" /> Loading PaperVault archive...
+          </div>
+        )}
+
         {/* ADD SCHOOL TAB */}
         {activeTab === "add-school" && (
           <div className="max-w-md mx-auto bg-slate-900/70 backdrop-blur-xl border border-white/10 rounded-3xl p-7 shadow-2xl">
@@ -425,7 +487,7 @@ export default function PaperVaultApp() {
           </div>
         )}
 
-        {/* UPLOAD PAPER TAB (MULTI-PHOTO + TERM) */}
+        {/* UPLOAD PAPER TAB */}
         {activeTab === "upload" && (
           <div className="max-w-2xl mx-auto bg-slate-900/70 backdrop-blur-xl border border-white/10 rounded-3xl p-7 shadow-2xl">
             <div className="flex items-center gap-3 mb-2">
@@ -515,7 +577,6 @@ export default function PaperVaultApp() {
                   </div>
                 </div>
 
-                {/* Multi-Photo Upload Box */}
                 <div>
                   <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
                     Option A: Upload Multiple Photos ({imageFiles.length} added)
@@ -537,7 +598,6 @@ export default function PaperVaultApp() {
                     />
                   </label>
 
-                  {/* Previews Grid */}
                   {imageFiles.length > 0 && (
                     <div className="grid grid-cols-3 sm:grid-cols-4 gap-3 mt-3">
                       {imageFiles.map((item, idx) => (
@@ -597,7 +657,7 @@ export default function PaperVaultApp() {
         )}
 
         {/* BROWSE SCHOOLS DIRECTORY */}
-        {activeTab === "browse" && !selectedSchool && (
+        {!dbLoading && activeTab === "browse" && !selectedSchool && (
           <div>
             <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-950/90 via-slate-900 to-purple-950/60 border border-white/10 p-8 sm:p-10 mb-8 shadow-2xl">
               <div className="max-w-2xl">
@@ -705,7 +765,7 @@ export default function PaperVaultApp() {
         )}
 
         {/* SELECTED SCHOOL WORKSPACE */}
-        {activeTab === "browse" && selectedSchool && (
+        {!dbLoading && activeTab === "browse" && selectedSchool && (
           <div>
             <button
               onClick={() => {
