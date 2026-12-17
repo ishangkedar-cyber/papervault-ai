@@ -1,6 +1,38 @@
 import { GoogleGenAI } from "@google/genai";
 import { NextResponse } from "next/server";
 
+const FALLBACK_MODELS = [
+  "gemini-2.5-flash",
+  "gemini-2.5-flash-lite",
+  "gemini-2.0-flash",
+];
+
+async function generateWithFallback(ai, contents, config) {
+  let lastError;
+  for (const model of FALLBACK_MODELS) {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        return await ai.models.generateContent({
+          model,
+          contents,
+          config,
+        });
+      } catch (err) {
+        lastError = err;
+        const msg = String(err?.message || "");
+        const isTransient =
+          msg.includes("503") ||
+          msg.includes("UNAVAILABLE") ||
+          msg.includes("429") ||
+          msg.includes("high demand");
+        if (!isTransient) throw err;
+        await new Promise((r) => setTimeout(r, 800 * attempt));
+      }
+    }
+  }
+  throw lastError;
+}
+
 export async function POST(req) {
   try {
     const {
@@ -65,14 +97,9 @@ Return ONLY valid JSON matching this exact structure (no markdown backticks):
           : prompt
       );
 
-      const response = await ai.models.generateContent({
-        model: "gemini-3.5-flash-lite",
-        contents,
-        config: {
-          systemInstruction: `${boardPersona} Read EVERY SINGLE attached page from top to bottom. Never skip Section B, Section C, Section D, or questions on later pages. Return ONLY valid JSON matching the requested schema.`,
-          responseMimeType: "application/json",
-          thinkingConfig: { thinkingLevel: "MINIMAL" },
-        },
+      const response = await generateWithFallback(ai, contents, {
+        systemInstruction: `${boardPersona} Read EVERY SINGLE attached page from top to bottom. Never skip Section B, Section C, Section D, or questions on later pages. Return ONLY valid JSON matching the requested schema.`,
+        responseMimeType: "application/json",
       });
 
       return NextResponse.json(JSON.parse(response.text));
@@ -110,14 +137,9 @@ Return ONLY valid JSON matching this exact structure (no markdown backticks):
   ]
 }`;
 
-      const response = await ai.models.generateContent({
-        model: "gemini-3.5-flash-lite",
-        contents: prompt,
-        config: {
-          systemInstruction: `${boardPersona} You are building an exact 80-mark predicted question paper for ${term}. Every unique chapter from the past papers must be accounted for, and the sum of marks MUST be exactly 80. Return ONLY valid JSON matching the requested schema.`,
-          responseMimeType: "application/json",
-          thinkingConfig: { thinkingLevel: "MINIMAL" },
-        },
+      const response = await generateWithFallback(ai, prompt, {
+        systemInstruction: `${boardPersona} You are building an exact 80-mark predicted question paper for ${term}. Every unique chapter from the past papers must be accounted for, and the sum of marks MUST be exactly 80. Return ONLY valid JSON matching the requested schema.`,
+        responseMimeType: "application/json",
       });
 
       return NextResponse.json(JSON.parse(response.text));
