@@ -13,25 +13,31 @@ export async function POST(req) {
       pastPapers,
     } = await req.json();
 
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API });
+    const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API });
 
     if (action === "solve") {
       const prompt = `You are an expert academic tutor and OCR specialist.
 Analyze ALL pages of this exam paper for ${schoolName} (Grade ${grade}, ${subject}).
 Ignore desks, backgrounds, hands, shadows, or page edges — focus ONLY on the printed/handwritten question paper content across every page in order.
-Extract all questions cleanly (fixing any minor OCR typos), identify the chapter/topic and marks for each, and write clear step-by-step solutions.
+
+IMPORTANT INSTRUCTIONS:
+1. Scan EVERY SINGLE uploaded page from Page 1 through the last page.
+2. Extract and solve EVERY question from EVERY section (Section A, Section B, Section C, Section D, etc.) in order.
+3. Do NOT stop after Section A. Make sure Section B and all later sections are fully included in the "questions" array (e.g., qNum: "A1", "B1", etc. or original numbering).
+4. Fix any minor OCR typos, identify the chapter/topic and marks for each question.
+5. Keep long answers crisp, accurate, and exam-ready (3–5 clear bullet points max) so the entire paper finishes fast.
 
 Return ONLY valid JSON matching this exact structure (no markdown backticks):
 {
   "examTitle": "string (e.g. Midterm Exam 2026)",
-  "extractedRawText": "Clean, full text transcript of all questions from all pages combined",
+  "extractedRawText": "Clean, full text transcript of all questions from all pages combined, grouped by section",
   "questions": [
     {
       "qNum": "1",
       "topic": "Chapter/Topic Name",
       "marks": 3,
       "questionText": "Full clean question text",
-      "answer": "Clear, step-by-step solution"
+      "answer": "Clear, concise, exam-ready solution"
     }
   ]
 }`;
@@ -58,7 +64,14 @@ Return ONLY valid JSON matching this exact structure (no markdown backticks):
       const response = await ai.models.generateContent({
         model: "gemini-3.5-flash-lite",
         contents,
-        config: { responseMimeType: "application/json" },
+        config: {
+          systemInstruction:
+            "You are an expert exam solver. Read EVERY SINGLE attached page from top to bottom. " +
+            "Never skip Section B, Section C, Section D, or questions on later pages. " +
+            "Return ONLY valid JSON matching the requested schema. Keep answers accurate, concise, and exam-ready.",
+          responseMimeType: "application/json",
+          thinkingConfig: { thinkingLevel: "MINIMAL" },
+        },
       });
 
       return NextResponse.json(JSON.parse(response.text));
@@ -84,9 +97,14 @@ Return ONLY valid JSON matching this exact structure (no markdown backticks):
 }`;
 
       const response = await ai.models.generateContent({
-       model: "gemini-3.5-flash-lite",
+        model: "gemini-3.5-flash-lite",
         contents: prompt,
-        config: { responseMimeType: "application/json" },
+        config: {
+          systemInstruction:
+            "You are an expert exam pattern analyst. Return ONLY valid JSON matching the requested schema.",
+          responseMimeType: "application/json",
+          thinkingConfig: { thinkingLevel: "MINIMAL" },
+        },
       });
 
       return NextResponse.json(JSON.parse(response.text));
