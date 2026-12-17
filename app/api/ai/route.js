@@ -3,8 +3,8 @@ import { NextResponse } from "next/server";
 
 const FALLBACK_MODELS = [
   "gemini-3.5-flash-lite",
-  "gemini-3.0-flash",
-  "gemini-3.0-flash-lite",
+  "gemini-3.5-flash",
+  "gemini-3.5-flash-lite",
 ];
 
 async function generateWithFallback(ai, contents, config) {
