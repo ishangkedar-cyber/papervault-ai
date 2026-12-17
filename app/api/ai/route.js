@@ -13,7 +13,7 @@ export async function POST(req) {
       pastPapers,
     } = await req.json();
 
-    const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API });
 
     if (action === "solve") {
       const prompt = `You are an expert academic tutor and OCR specialist.
