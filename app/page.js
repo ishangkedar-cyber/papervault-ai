@@ -1,6 +1,25 @@
 "use client";
 import { useState, useEffect } from "react";
-import { BookOpen, Plus, Upload, Sparkles, Search, FileText, BrainCircuit, CheckCircle2, Loader2 } from "lucide-react";
+import {
+  BookOpen,
+  Plus,
+  Upload,
+  Sparkles,
+  Search,
+  FileText,
+  BrainCircuit,
+  CheckCircle2,
+  Loader2,
+  MapPin,
+  GraduationCap,
+  ChevronRight,
+  Eye,
+  EyeOff,
+  BarChart3,
+  Layers,
+  ArrowLeft,
+  Image as ImageIcon,
+} from "lucide-react";
 
 export default function PaperVaultApp() {
   const [schools, setSchools] = useState([]);
@@ -9,10 +28,12 @@ export default function PaperVaultApp() {
   const [search, setSearch] = useState("");
   const [selectedSchool, setSelectedSchool] = useState(null);
   const [selectedPaper, setSelectedPaper] = useState(null);
+  const [subjectFilter, setSubjectFilter] = useState("All");
 
   // Add School Form
   const [newSchoolName, setNewSchoolName] = useState("");
   const [newSchoolCity, setNewSchoolCity] = useState("");
+  const [newSchoolBoard, setNewSchoolBoard] = useState("CBSE");
 
   // Upload Paper Form
   const [uploadSchoolId, setUploadSchoolId] = useState("");
@@ -20,6 +41,7 @@ export default function PaperVaultApp() {
   const [subject, setSubject] = useState("");
   const [paperText, setPaperText] = useState("");
   const [imageFile, setImageFile] = useState(null);
+  const [imagePreview, setImagePreview] = useState(null);
   const [loading, setLoading] = useState(false);
 
   // Predictor State
@@ -51,6 +73,7 @@ export default function PaperVaultApp() {
       id: Date.now().toString(),
       name: newSchoolName.trim(),
       city: newSchoolCity.trim(),
+      board: newSchoolBoard,
     };
     const updated = [...schools, school];
     saveSchools(updated);
@@ -59,6 +82,16 @@ export default function PaperVaultApp() {
     setUploadSchoolId(school.id);
     setSelectedSchool(school);
     setActiveTab("browse");
+  };
+
+  const handleFileChange = (file) => {
+    setImageFile(file || null);
+    if (file) {
+      const url = URL.createObjectURL(file);
+      setImagePreview(url);
+    } else {
+      setImagePreview(null);
+    }
   };
 
   const fileToBase64 = (file) =>
@@ -115,8 +148,10 @@ export default function PaperVaultApp() {
       savePapers(updated);
       setPaperText("");
       setImageFile(null);
+      setImagePreview(null);
       setSelectedSchool(school);
       setSelectedPaper(newPaper);
+      setSubjectFilter("All");
       setActiveTab("browse");
     } catch (err) {
       alert("Error generating answer bank: " + err.message);
@@ -125,12 +160,13 @@ export default function PaperVaultApp() {
     }
   };
 
-  const handlePredictPaper = async (school, schoolPapers) => {
+  const handlePredictPaper = async (school, filteredSchoolPapers) => {
     setPredicting(true);
     setPrediction(null);
+    setShowPredAnswers(false);
     try {
-      const targetSubject = schoolPapers[0]?.subject || "General";
-      const targetGrade = schoolPapers[0]?.grade || "10";
+      const targetSubject = filteredSchoolPapers[0]?.subject || "General";
+      const targetGrade = filteredSchoolPapers[0]?.grade || "10";
       const res = await fetch("/api/ai", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -139,7 +175,7 @@ export default function PaperVaultApp() {
           schoolName: school.name,
           grade: targetGrade,
           subject: targetSubject,
-          pastPapers: schoolPapers,
+          pastPapers: filteredSchoolPapers,
         }),
       });
       const data = await res.json();
@@ -158,45 +194,80 @@ export default function PaperVaultApp() {
       s.city.toLowerCase().includes(search.toLowerCase())
   );
 
-  const schoolPapers = selectedSchool
+  const allSchoolPapers = selectedSchool
     ? papers.filter((p) => p.schoolId === selectedSchool.id)
     : [];
 
+  const uniqueSubjects = ["All", ...new Set(allSchoolPapers.map((p) => p.subject))];
+
+  const visibleSchoolPapers =
+    subjectFilter === "All"
+      ? allSchoolPapers
+      : allSchoolPapers.filter((p) => p.subject === subjectFilter);
+
+  // Calculate Topic Weightage DNA from uploaded papers
+  const topicCounts = {};
+  visibleSchoolPapers.forEach((p) => {
+    p.questions?.forEach((q) => {
+      const t = q.topic || "General";
+      topicCounts[t] = (topicCounts[t] || 0) + (Number(q.marks) || 1);
+    });
+  });
+  const totalTopicMarks = Object.values(topicCounts).reduce((a, b) => a + b, 0);
+  const topTopics = Object.entries(topicCounts)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 4);
+
   return (
-    <div className="min-h-screen flex flex-col">
-      {/* Navbar */}
-      <header className="border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-10">
-        <div className="max-w-6xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-4">
+    <div className="min-h-screen bg-[#070b14] text-slate-100 flex flex-col selection:bg-indigo-500 selection:text-white">
+      {/* Ambient Top Glow */}
+      <div className="pointer-events-none fixed inset-x-0 top-0 h-80 bg-gradient-to-b from-indigo-600/15 via-purple-600/5 to-transparent blur-3xl" />
+
+      {/* Glass Navbar */}
+      <header className="sticky top-0 z-20 border-b border-white/10 bg-[#070b14]/80 backdrop-blur-xl">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-4">
           <div
             onClick={() => {
               setSelectedSchool(null);
               setSelectedPaper(null);
+              setPrediction(null);
               setActiveTab("browse");
             }}
-            className="flex items-center gap-2.5 cursor-pointer"
+            className="flex items-center gap-3 cursor-pointer group"
           >
-            <div className="bg-indigo-600 p-2 rounded-xl">
+            <div className="bg-gradient-to-br from-indigo-500 to-purple-600 p-2.5 rounded-xl shadow-lg shadow-indigo-500/25 group-hover:scale-105 transition">
               <BookOpen className="w-5 h-5 text-white" />
             </div>
             <div>
-              <h1 className="font-bold text-lg tracking-tight text-white">PaperVault AI</h1>
-              <p className="text-xs text-slate-400">Crowdsourced School Papers & AI Answer Banks</p>
+              <div className="flex items-center gap-2">
+                <h1 className="font-extrabold text-lg tracking-tight bg-gradient-to-r from-white to-slate-300 bg-clip-text text-transparent">
+                  PaperVault AI
+                </h1>
+                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                  Beta
+                </span>
+              </div>
+              <p className="text-xs text-slate-400">School Exam Archive & AI Predictor</p>
             </div>
           </div>
 
-          <nav className="flex items-center gap-2">
+          <nav className="flex items-center gap-2 bg-white/5 p-1 rounded-xl border border-white/10">
             <button
               onClick={() => setActiveTab("browse")}
               className={`px-3.5 py-2 rounded-lg text-sm font-medium transition ${
-                activeTab === "browse" ? "bg-indigo-600 text-white" : "text-slate-300 hover:bg-slate-800"
+                activeTab === "browse"
+                  ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/30"
+                  : "text-slate-300 hover:text-white hover:bg-white/5"
               }`}
             >
-              Browse Schools
+              Schools
             </button>
             <button
               onClick={() => setActiveTab("add-school")}
               className={`px-3.5 py-2 rounded-lg text-sm font-medium flex items-center gap-1.5 transition ${
-                activeTab === "add-school" ? "bg-indigo-600 text-white" : "text-slate-300 hover:bg-slate-800"
+                activeTab === "add-school"
+                  ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/30"
+                  : "text-slate-300 hover:text-white hover:bg-white/5"
               }`}
             >
               <Plus className="w-4 h-4" /> Add School
@@ -204,7 +275,9 @@ export default function PaperVaultApp() {
             <button
               onClick={() => setActiveTab("upload")}
               className={`px-3.5 py-2 rounded-lg text-sm font-medium flex items-center gap-1.5 transition ${
-                activeTab === "upload" ? "bg-emerald-600 text-white" : "bg-emerald-600/20 text-emerald-300 hover:bg-emerald-600/30"
+                activeTab === "upload"
+                  ? "bg-gradient-to-r from-emerald-500 to-teal-600 text-white shadow-md shadow-emerald-600/30"
+                  : "bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
               }`}
             >
               <Upload className="w-4 h-4" /> Upload Paper
@@ -213,38 +286,64 @@ export default function PaperVaultApp() {
         </div>
       </header>
 
-      <main className="max-w-6xl w-full mx-auto px-4 py-8 flex-1">
-        {/* ADD SCHOOL TAB */}
+      <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 py-8 flex-1 relative z-10">
+        {/* ================= ADD SCHOOL TAB ================= */}
         {activeTab === "add-school" && (
-          <div className="max-w-md mx-auto bg-slate-900 border border-slate-800 rounded-2xl p-6">
-            <h2 className="text-xl font-bold mb-1">Add Your School</h2>
-            <p className="text-sm text-slate-400 mb-5">Create a dedicated archive for your school&apos;s question papers.</p>
+          <div className="max-w-md mx-auto bg-slate-900/70 backdrop-blur-xl border border-white/10 rounded-3xl p-7 shadow-2xl">
+            <div className="w-12 h-12 rounded-2xl bg-indigo-500/20 border border-indigo-500/30 flex items-center justify-center mb-4">
+              <GraduationCap className="w-6 h-6 text-indigo-400" />
+            </div>
+            <h2 className="text-2xl font-bold mb-1">Register Your School</h2>
+            <p className="text-sm text-slate-400 mb-6">
+              Create a dedicated vault so students from your school can share past papers and unlock AI predictions.
+            </p>
             <form onSubmit={handleAddSchool} className="space-y-4">
               <div>
-                <label className="block text-xs font-medium text-slate-400 mb-1">School Name</label>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                  School Name
+                </label>
                 <input
                   type="text"
                   required
-                  placeholder="e.g. Delhi Public School"
+                  placeholder="e.g. St. Xavier's High School"
                   value={newSchoolName}
                   onChange={(e) => setNewSchoolName(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-indigo-500"
+                  className="w-full bg-slate-950/80 border border-white/10 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-indigo-500 transition"
                 />
               </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-400 mb-1">City / Location</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. Pune"
-                  value={newSchoolCity}
-                  onChange={(e) => setNewSchoolCity(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-indigo-500"
-                />
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                    City
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Pune"
+                    value={newSchoolCity}
+                    onChange={(e) => setNewSchoolCity(e.target.value)}
+                    className="w-full bg-slate-950/80 border border-white/10 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-indigo-500 transition"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                    Board
+                  </label>
+                  <select
+                    value={newSchoolBoard}
+                    onChange={(e) => setNewSchoolBoard(e.target.value)}
+                    className="w-full bg-slate-950/80 border border-white/10 rounded-xl px-3.5 py-3 text-sm focus:outline-none focus:border-indigo-500 transition"
+                  >
+                    <option value="CBSE">CBSE</option>
+                    <option value="ICSE">ICSE / ISC</option>
+                    <option value="State Board">State Board</option>
+                    <option value="IB / IGCSE">IB / IGCSE</option>
+                  </select>
+                </div>
               </div>
               <button
                 type="submit"
-                className="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-medium py-2.5 rounded-xl transition"
+                className="w-full bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-semibold py-3 rounded-xl shadow-lg shadow-indigo-600/25 transition mt-2"
               >
                 Create School Vault
               </button>
@@ -252,37 +351,43 @@ export default function PaperVaultApp() {
           </div>
         )}
 
-        {/* UPLOAD PAPER TAB */}
+        {/* ================= UPLOAD PAPER TAB ================= */}
         {activeTab === "upload" && (
-          <div className="max-w-2xl mx-auto bg-slate-900 border border-slate-800 rounded-2xl p-6">
-            <div className="flex items-center gap-2 mb-1">
-              <Sparkles className="w-5 h-5 text-emerald-400" />
-              <h2 className="text-xl font-bold">Upload Paper & Auto-Generate Answer Bank</h2>
+          <div className="max-w-2xl mx-auto bg-slate-900/70 backdrop-blur-xl border border-white/10 rounded-3xl p-7 shadow-2xl">
+            <div className="flex items-center gap-3 mb-2">
+              <div className="p-2.5 rounded-xl bg-emerald-500/20 border border-emerald-500/30">
+                <Sparkles className="w-5 h-5 text-emerald-400" />
+              </div>
+              <div>
+                <h2 className="text-xl font-bold">Upload Exam Paper</h2>
+                <p className="text-xs text-slate-400">
+                  Snap a photo or paste text—Gemini extracts every question and builds an Answer Bank.
+                </p>
+              </div>
             </div>
-            <p className="text-sm text-slate-400 mb-6">
-              Upload a photo of your question paper or paste the questions. AI will extract every question and build a step-by-step Answer Bank.
-            </p>
 
             {schools.length === 0 ? (
-              <div className="text-center py-8 bg-slate-950 rounded-xl border border-slate-800">
-                <p className="text-slate-300 mb-3">No schools added yet! Add your school first.</p>
+              <div className="text-center py-10 mt-4 bg-slate-950/60 rounded-2xl border border-white/10">
+                <p className="text-slate-300 text-sm mb-4">No schools in the directory yet! Add your school first.</p>
                 <button
                   onClick={() => setActiveTab("add-school")}
-                  className="bg-indigo-600 px-4 py-2 rounded-lg text-sm font-medium"
+                  className="bg-indigo-600 hover:bg-indigo-500 px-5 py-2.5 rounded-xl text-sm font-semibold transition"
                 >
                   + Add Your School
                 </button>
               </div>
             ) : (
-              <form onSubmit={handleUploadPaper} className="space-y-4">
+              <form onSubmit={handleUploadPaper} className="space-y-5 mt-6">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div>
-                    <label className="block text-xs font-medium text-slate-400 mb-1">School</label>
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                      School
+                    </label>
                     <select
                       required
                       value={uploadSchoolId}
                       onChange={(e) => setUploadSchoolId(e.target.value)}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm"
+                      className="w-full bg-slate-950/80 border border-white/10 rounded-xl px-3 py-2.5 text-sm focus:border-indigo-500 focus:outline-none"
                     >
                       <option value="">Select school...</option>
                       {schools.map((s) => (
@@ -293,62 +398,84 @@ export default function PaperVaultApp() {
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-slate-400 mb-1">Class / Grade</label>
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                      Class / Grade
+                    </label>
                     <input
                       type="text"
                       required
                       value={grade}
                       onChange={(e) => setGrade(e.target.value)}
                       placeholder="e.g. 10 or 12"
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm"
+                      className="w-full bg-slate-950/80 border border-white/10 rounded-xl px-3.5 py-2.5 text-sm focus:border-indigo-500 focus:outline-none"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-slate-400 mb-1">Subject</label>
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                      Subject
+                    </label>
                     <input
                       type="text"
                       required
                       value={subject}
                       onChange={(e) => setSubject(e.target.value)}
                       placeholder="e.g. Physical Education"
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm"
+                      className="w-full bg-slate-950/80 border border-white/10 rounded-xl px-3.5 py-2.5 text-sm focus:border-indigo-500 focus:outline-none"
                     />
                   </div>
                 </div>
 
+                {/* Drag & Drop Style Photo Upload Box */}
                 <div>
-                  <label className="block text-xs font-medium text-slate-400 mb-1">
-                    Option A: Upload Photo of Question Paper
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                    Option A: Upload Question Paper Photo
                   </label>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => setImageFile(e.target.files?.[0] || null)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-300"
-                  />
+                  <label className="flex flex-col items-center justify-center w-full h-32 border-2 border-dashed border-white/15 hover:border-emerald-500/50 rounded-2xl bg-slate-950/60 cursor-pointer transition overflow-hidden relative">
+                    {imagePreview ? (
+                      <div className="flex items-center gap-4 px-4">
+                        <img src={imagePreview} alt="Preview" className="h-24 w-24 object-cover rounded-lg border border-white/10" />
+                        <div className="text-left">
+                          <p className="text-sm font-medium text-emerald-400">{imageFile?.name}</p>
+                          <p className="text-xs text-slate-400">Click to change photo</p>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex flex-col items-center text-center px-4">
+                        <ImageIcon className="w-7 h-7 text-slate-400 mb-1.5" />
+                        <span className="text-sm font-medium text-slate-300">Click to upload photo of exam sheet</span>
+                        <span className="text-xs text-slate-500">JPG, PNG, or WEBP supported</span>
+                      </div>
+                    )}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => handleFileChange(e.target.files?.[0])}
+                      className="hidden"
+                    />
+                  </label>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-slate-400 mb-1">
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
                     Option B: Or Paste Question Paper Text
                   </label>
                   <textarea
-                    rows={6}
+                    rows={5}
                     value={paperText}
                     onChange={(e) => setPaperText(e.target.value)}
                     placeholder="Paste your exam questions here..."
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-sm focus:outline-none focus:border-indigo-500"
+                    className="w-full bg-slate-950/80 border border-white/10 rounded-2xl p-4 text-sm focus:outline-none focus:border-indigo-500 transition"
                   />
                 </div>
 
                 <button
                   type="submit"
                   disabled={loading}
-                  className="w-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-semibold py-3 rounded-xl flex items-center justify-center gap-2 transition"
+                  className="w-full bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 disabled:opacity-50 text-white font-semibold py-3.5 rounded-xl shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-2 transition"
                 >
                   {loading ? (
                     <>
-                      <Loader2 className="w-5 h-5 animate-spin" /> AI is reading paper & writing Answer Bank...
+                      <Loader2 className="w-5 h-5 animate-spin" /> AI is reading paper & building Answer Bank...
                     </>
                   ) : (
                     <>
@@ -361,42 +488,79 @@ export default function PaperVaultApp() {
           </div>
         )}
 
-        {/* BROWSE SCHOOLS TAB */}
+        {/* ================= BROWSE SCHOOLS DIRECTORY ================= */}
         {activeTab === "browse" && !selectedSchool && (
           <div>
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-              <div>
-                <h2 className="text-2xl font-bold">School Directory</h2>
-                <p className="text-sm text-slate-400">Select your school to view past papers, AI answer banks, and exam predictions.</p>
+            {/* Hero Banner */}
+            <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-950/90 via-slate-900 to-purple-950/60 border border-white/10 p-8 sm:p-10 mb-8 shadow-2xl">
+              <div className="max-w-2xl">
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/20 border border-indigo-400/30 text-indigo-300 text-xs font-semibold mb-4">
+                  <Sparkles className="w-3.5 h-3.5" /> Crowdsourced Exam Intelligence
+                </div>
+                <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-white mb-3">
+                  Never Walk Into Your School Exam Blind Again.
+                </h2>
+                <p className="text-slate-300 text-sm sm:text-base mb-6 leading-relaxed">
+                  Find past question papers from your exact school, study instant AI-generated step-by-step Answer Banks, and generate predicted mock exams tailored to your teachers&apos; pattern.
+                </p>
+
+                {/* Search & Quick CTA */}
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <div className="relative flex-1">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-4 top-3.5" />
+                    <input
+                      type="text"
+                      placeholder="Search your school name or city..."
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      className="w-full bg-slate-950/90 border border-white/15 rounded-xl pl-11 pr-4 py-3 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-400 transition"
+                    />
+                  </div>
+                  <button
+                    onClick={() => setActiveTab("add-school")}
+                    className="bg-indigo-600 hover:bg-indigo-500 text-white font-semibold px-5 py-3 rounded-xl text-sm flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/30 transition shrink-0"
+                  >
+                    <Plus className="w-4 h-4" /> Add Your School
+                  </button>
+                </div>
               </div>
-              <div className="relative w-full sm:w-72">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
-                <input
-                  type="text"
-                  placeholder="Search school or city..."
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-10 pr-4 py-2 text-sm focus:outline-none focus:border-indigo-500"
-                />
+
+              {/* Live Stats Pill Bar */}
+              <div className="flex flex-wrap gap-6 mt-8 pt-6 border-t border-white/10 text-xs text-slate-400">
+                <div>
+                  <span className="text-white font-bold text-base mr-1.5">{schools.length}</span> Schools Registered
+                </div>
+                <div>
+                  <span className="text-white font-bold text-base mr-1.5">{papers.length}</span> Papers Archived
+                </div>
+                <div>
+                  <span className="text-emerald-400 font-bold text-base mr-1.5">
+                    {papers.reduce((sum, p) => sum + (p.questions?.length || 0), 0)}
+                  </span>
+                  AI Solutions Generated
+                </div>
               </div>
             </div>
 
+            {/* Schools Grid */}
             {schools.length === 0 ? (
-              <div className="text-center py-16 bg-slate-900/50 border border-dashed border-slate-800 rounded-2xl">
-                <BookOpen className="w-10 h-10 text-indigo-400 mx-auto mb-3" />
-                <h3 className="text-lg font-semibold mb-1">Your Vault is Ready!</h3>
-                <p className="text-sm text-slate-400 max-w-md mx-auto mb-5">
-                  No schools have been added yet. Be the first to add your school and upload a question paper!
+              <div className="text-center py-16 bg-slate-900/40 border border-dashed border-white/15 rounded-3xl">
+                <div className="w-14 h-14 rounded-2xl bg-indigo-500/15 border border-indigo-500/25 flex items-center justify-center mx-auto mb-4">
+                  <BookOpen className="w-7 h-7 text-indigo-400" />
+                </div>
+                <h3 className="text-xl font-bold mb-1">Start Your School&apos;s Vault</h3>
+                <p className="text-sm text-slate-400 max-w-md mx-auto mb-6">
+                  Be the first student to register your school and upload a past paper so AI can generate the Answer Bank!
                 </p>
                 <button
                   onClick={() => setActiveTab("add-school")}
-                  className="bg-indigo-600 hover:bg-indigo-500 text-white px-5 py-2.5 rounded-xl text-sm font-medium inline-flex items-center gap-2"
+                  className="bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white px-6 py-3 rounded-xl text-sm font-semibold inline-flex items-center gap-2 shadow-lg shadow-indigo-600/25 transition"
                 >
-                  <Plus className="w-4 h-4" /> Add First School
+                  <Plus className="w-4 h-4" /> Register First School
                 </button>
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
                 {filteredSchools.map((school) => {
                   const count = papers.filter((p) => p.schoolId === school.id).length;
                   return (
@@ -406,14 +570,28 @@ export default function PaperVaultApp() {
                         setSelectedSchool(school);
                         setSelectedPaper(null);
                         setPrediction(null);
+                        setSubjectFilter("All");
                       }}
-                      className="bg-slate-900 border border-slate-800 hover:border-indigo-500/60 p-5 rounded-2xl cursor-pointer transition"
+                      className="group bg-slate-900/70 hover:bg-slate-900 border border-white/10 hover:border-indigo-500/50 p-6 rounded-2xl cursor-pointer transition-all hover:-translate-y-0.5 shadow-lg"
                     >
-                      <h3 className="font-bold text-lg text-white">{school.name}</h3>
-                      <p className="text-sm text-slate-400 mb-4">{school.city}</p>
-                      <span className="inline-flex items-center gap-1.5 text-xs font-medium bg-indigo-500/10 text-indigo-300 px-2.5 py-1 rounded-full">
-                        <FileText className="w-3.5 h-3.5" /> {count} {count === 1 ? "Paper" : "Papers"} Solved
-                      </span>
+                      <div className="flex items-start justify-between gap-2 mb-3">
+                        <span className="text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-md bg-white/5 text-slate-300 border border-white/10">
+                          {school.board || "CBSE"}
+                        </span>
+                        <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-indigo-400 group-hover:translate-x-0.5 transition" />
+                      </div>
+                      <h3 className="font-bold text-lg text-white group-hover:text-indigo-300 transition mb-1">
+                        {school.name}
+                      </h3>
+                      <p className="text-xs text-slate-400 flex items-center gap-1 mb-5">
+                        <MapPin className="w-3.5 h-3.5 text-slate-500" /> {school.city}
+                      </p>
+                      <div className="pt-4 border-t border-white/5 flex items-center justify-between">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-300">
+                          <FileText className="w-3.5 h-3.5" /> {count} {count === 1 ? "Paper" : "Papers"} Solved
+                        </span>
+                        <span className="text-xs text-slate-500 group-hover:text-slate-300">Open Vault →</span>
+                      </div>
                     </div>
                   );
                 })}
@@ -422,39 +600,49 @@ export default function PaperVaultApp() {
           </div>
         )}
 
-        {/* SELECTED SCHOOL VIEW */}
+        {/* ================= SELECTED SCHOOL WORKSPACE ================= */}
         {activeTab === "browse" && selectedSchool && (
           <div>
             <button
               onClick={() => {
                 setSelectedSchool(null);
                 setSelectedPaper(null);
+                setPrediction(null);
               }}
-              className="text-sm text-indigo-400 hover:underline mb-4 inline-block"
+              className="inline-flex items-center gap-1.5 text-sm text-slate-400 hover:text-white mb-5 transition"
             >
-              ← Back to all schools
+              <ArrowLeft className="w-4 h-4" /> Back to School Directory
             </button>
 
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 mb-6 flex flex-wrap items-center justify-between gap-4">
+            {/* School Header Card */}
+            <div className="bg-gradient-to-r from-slate-900 via-slate-900 to-indigo-950/50 border border-white/10 rounded-3xl p-6 sm:p-7 mb-6 flex flex-wrap items-center justify-between gap-4 shadow-xl">
               <div>
-                <h2 className="text-2xl font-bold">{selectedSchool.name}</h2>
-                <p className="text-sm text-slate-400">{selectedSchool.city} • {schoolPapers.length} Papers in Vault</p>
+                <div className="flex items-center gap-2.5 mb-1">
+                  <span className="text-xs font-bold px-2.5 py-0.5 rounded-md bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                    {selectedSchool.board || "CBSE"}
+                  </span>
+                  <span className="text-xs text-slate-400 flex items-center gap-1">
+                    <MapPin className="w-3.5 h-3.5" /> {selectedSchool.city}
+                  </span>
+                </div>
+                <h2 className="text-2xl sm:text-3xl font-extrabold text-white">{selectedSchool.name}</h2>
               </div>
-              <div className="flex gap-3">
+
+              <div className="flex flex-wrap gap-3">
                 <button
                   onClick={() => {
                     setUploadSchoolId(selectedSchool.id);
                     setActiveTab("upload");
                   }}
-                  className="bg-slate-800 hover:bg-slate-700 px-4 py-2 rounded-xl text-sm font-medium flex items-center gap-1.5"
+                  className="bg-white/10 hover:bg-white/15 border border-white/10 px-4 py-2.5 rounded-xl text-sm font-semibold flex items-center gap-2 transition"
                 >
-                  <Upload className="w-4 h-4" /> Add Paper
+                  <Upload className="w-4 h-4 text-emerald-400" /> Upload Paper
                 </button>
-                {schoolPapers.length > 0 && (
+                {visibleSchoolPapers.length > 0 && (
                   <button
-                    onClick={() => handlePredictPaper(selectedSchool, schoolPapers)}
+                    onClick={() => handlePredictPaper(selectedSchool, visibleSchoolPapers)}
                     disabled={predicting}
-                    className="bg-indigo-600 hover:bg-indigo-500 px-4 py-2 rounded-xl text-sm font-medium flex items-center gap-1.5"
+                    className="bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 px-5 py-2.5 rounded-xl text-sm font-semibold flex items-center gap-2 shadow-lg shadow-indigo-600/30 transition"
                   >
                     {predicting ? <Loader2 className="w-4 h-4 animate-spin" /> : <BrainCircuit className="w-4 h-4" />}
                     Predict Next Exam Paper
@@ -463,34 +651,99 @@ export default function PaperVaultApp() {
               </div>
             </div>
 
-            {/* AI PREDICTED PAPER OUTPUT */}
+            {/* Subject Filter Pills + Topic Weightage DNA */}
+            {allSchoolPapers.length > 0 && (
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 mb-6">
+                <div className="lg:col-span-2 bg-slate-900/60 border border-white/10 rounded-2xl p-4 flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-slate-400 mr-2 flex items-center gap-1.5">
+                    <Layers className="w-3.5 h-3.5" /> Subjects:
+                  </span>
+                  {uniqueSubjects.map((subj) => (
+                    <button
+                      key={subj}
+                      onClick={() => {
+                        setSubjectFilter(subj);
+                        setSelectedPaper(null);
+                      }}
+                      className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${
+                        subjectFilter === subj
+                          ? "bg-indigo-600 text-white"
+                          : "bg-white/5 text-slate-300 hover:bg-white/10"
+                      }`}
+                    >
+                      {subj}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Chapter Weightage Mini Analytics */}
+                {topTopics.length > 0 && (
+                  <div className="bg-slate-900/60 border border-white/10 rounded-2xl p-4">
+                    <div className="text-xs font-semibold uppercase tracking-wider text-indigo-300 mb-2.5 flex items-center gap-1.5">
+                      <BarChart3 className="w-3.5 h-3.5" /> High-Weightage Topics
+                    </div>
+                    <div className="space-y-2">
+                      {topTopics.map(([topic, marks]) => {
+                        const pct = Math.round((marks / totalTopicMarks) * 100);
+                        return (
+                          <div key={topic}>
+                            <div className="flex justify-between text-[11px] text-slate-300 mb-0.5">
+                              <span className="truncate pr-2">{topic}</span>
+                              <span className="text-indigo-400 font-semibold">{pct}%</span>
+                            </div>
+                            <div className="h-1.5 w-full bg-slate-800 rounded-full overflow-hidden">
+                              <div
+                                className="h-full bg-gradient-to-r from-indigo-500 to-purple-500 rounded-full"
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* AI PREDICTED MOCK EXAM PANEL */}
             {prediction && (
-              <div className="bg-indigo-950/30 border border-indigo-500/40 rounded-2xl p-6 mb-6">
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                  <h3 className="text-lg font-bold text-indigo-300 flex items-center gap-2">
-                    <BrainCircuit className="w-5 h-5" /> AI Predicted Mock Exam
-                  </h3>
+              <div className="bg-gradient-to-b from-indigo-950/50 to-slate-900/90 border border-indigo-500/40 rounded-3xl p-6 sm:p-7 mb-8 shadow-2xl">
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                  <div className="flex items-center gap-2.5">
+                    <div className="p-2 rounded-xl bg-indigo-500/20 border border-indigo-400/30">
+                      <BrainCircuit className="w-5 h-5 text-indigo-300" />
+                    </div>
+                    <div>
+                      <h3 className="text-lg font-bold text-white">AI Predicted Mock Paper</h3>
+                      <p className="text-xs text-indigo-300">Generated from {selectedSchool.name}&apos;s past paper DNA</p>
+                    </div>
+                  </div>
                   <button
                     onClick={() => setShowPredAnswers(!showPredAnswers)}
-                    className="text-xs bg-indigo-600 px-3 py-1.5 rounded-lg font-medium"
+                    className="inline-flex items-center gap-1.5 text-xs bg-indigo-600 hover:bg-indigo-500 px-3.5 py-2 rounded-xl font-semibold transition"
                   >
+                    {showPredAnswers ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                     {showPredAnswers ? "Hide Answer Key" : "Reveal Answer Key"}
                   </button>
                 </div>
-                <p className="text-sm text-slate-300 mb-4 bg-slate-900/80 p-3 rounded-xl border border-slate-800">
-                  <strong>School Pattern DNA:</strong> {prediction.patternSummary}
-                </p>
+
+                <div className="text-sm text-slate-200 mb-5 bg-slate-950/70 p-4 rounded-2xl border border-white/10">
+                  <span className="text-indigo-400 font-bold">Faculty Pattern Analysis: </span>
+                  {prediction.patternSummary}
+                </div>
+
                 <div className="space-y-3">
                   {prediction.predictedQuestions?.map((q, idx) => (
-                    <div key={idx} className="bg-slate-900 border border-slate-800 rounded-xl p-4">
-                      <div className="flex justify-between text-xs text-slate-400 mb-1">
+                    <div key={idx} className="bg-slate-950/80 border border-white/10 rounded-2xl p-4">
+                      <div className="flex justify-between text-xs text-indigo-300 font-semibold mb-1.5">
                         <span>Q{q.qNum} • {q.topic}</span>
-                        <span>[{q.marks} Marks]</span>
+                        <span className="px-2 py-0.5 rounded bg-indigo-500/15">[{q.marks} Marks]</span>
                       </div>
                       <p className="text-sm font-medium text-white">{q.questionText}</p>
                       {showPredAnswers && (
-                        <div className="mt-2 pt-2 border-t border-slate-800 text-sm text-emerald-300">
-                          <strong>Answer:</strong> {q.answer}
+                        <div className="mt-3 pt-3 border-t border-white/10 text-sm text-emerald-300 whitespace-pre-line">
+                          <span className="font-bold">Answer Key: </span>{q.answer}
                         </div>
                       )}
                     </div>
@@ -499,61 +752,82 @@ export default function PaperVaultApp() {
               </div>
             )}
 
-            {/* PAPERS LIST & ANSWER BANK */}
-            {schoolPapers.length === 0 ? (
-              <div className="text-center py-12 bg-slate-900/40 border border-slate-800 rounded-2xl">
-                <p className="text-slate-400 mb-3">No papers uploaded for {selectedSchool.name} yet.</p>
+            {/* PAPERS SPLIT VIEW */}
+            {visibleSchoolPapers.length === 0 ? (
+              <div className="text-center py-14 bg-slate-900/40 border border-dashed border-white/15 rounded-3xl">
+                <p className="text-slate-400 text-sm mb-4">No papers uploaded for {selectedSchool.name} yet.</p>
                 <button
                   onClick={() => {
                     setUploadSchoolId(selectedSchool.id);
                     setActiveTab("upload");
                   }}
-                  className="bg-emerald-600 px-4 py-2 rounded-xl text-sm font-medium"
+                  className="bg-emerald-600 hover:bg-emerald-500 px-5 py-2.5 rounded-xl text-sm font-semibold transition"
                 >
-                  Upload First Question Paper
+                  + Upload First Question Paper
                 </button>
               </div>
             ) : (
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                <div className="space-y-3">
-                  <h3 className="text-sm font-semibold text-slate-400 uppercase tracking-wider">Uploaded Papers</h3>
-                  {schoolPapers.map((p) => (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                {/* Left Column: Paper Selector */}
+                <div className="lg:col-span-4 space-y-3">
+                  <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider px-1">
+                    Solved Papers ({visibleSchoolPapers.length})
+                  </h3>
+                  {visibleSchoolPapers.map((p) => (
                     <div
                       key={p.id}
                       onClick={() => setSelectedPaper(p)}
-                      className={`p-4 rounded-xl border cursor-pointer transition ${
+                      className={`p-4 rounded-2xl border cursor-pointer transition ${
                         selectedPaper?.id === p.id
-                          ? "bg-indigo-600/20 border-indigo-500"
-                          : "bg-slate-900 border-slate-800 hover:border-slate-700"
+                          ? "bg-indigo-600/20 border-indigo-500 shadow-lg shadow-indigo-600/10"
+                          : "bg-slate-900/70 border-white/10 hover:border-white/25"
                       }`}
                     >
-                      <div className="font-bold text-white">{p.subject} (Class {p.grade})</div>
-                      <div className="text-xs text-slate-400 mt-1">{p.examTitle} • {p.questions.length} Solved Questions</div>
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="text-xs font-bold text-indigo-400">Class {p.grade}</span>
+                        <span className="text-[11px] text-slate-500">{p.createdAt}</span>
+                      </div>
+                      <div className="font-bold text-white text-base">{p.subject}</div>
+                      <div className="text-xs text-slate-400 mt-1">
+                        {p.examTitle} • {p.questions?.length || 0} Questions Solved
+                      </div>
                     </div>
                   ))}
                 </div>
 
-                <div className="lg:col-span-2">
+                {/* Right Column: AI Answer Bank Viewer */}
+                <div className="lg:col-span-8">
                   {selectedPaper ? (
-                    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6">
-                      <div className="flex items-center justify-between mb-4 pb-4 border-b border-slate-800">
+                    <div className="bg-slate-900/80 border border-white/10 rounded-3xl p-6 sm:p-7 shadow-xl">
+                      <div className="flex flex-wrap items-center justify-between gap-3 mb-6 pb-5 border-b border-white/10">
                         <div>
-                          <h3 className="text-xl font-bold">{selectedPaper.subject} — AI Answer Bank</h3>
-                          <p className="text-xs text-slate-400">Class {selectedPaper.grade} • {selectedPaper.examTitle}</p>
+                          <h3 className="text-xl font-extrabold text-white">
+                            {selectedPaper.subject} — AI Answer Bank
+                          </h3>
+                          <p className="text-xs text-slate-400 mt-0.5">
+                            Class {selectedPaper.grade} • {selectedPaper.examTitle}
+                          </p>
                         </div>
-                        <span className="inline-flex items-center gap-1 text-xs bg-emerald-500/10 text-emerald-400 px-3 py-1 rounded-full">
-                          <CheckCircle2 className="w-3.5 h-3.5" /> Verified AI Solutions
+                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 px-3 py-1.5 rounded-full">
+                          <CheckCircle2 className="w-3.5 h-3.5" /> Step-by-Step Solutions
                         </span>
                       </div>
+
                       <div className="space-y-4">
-                        {selectedPaper.questions.map((q, i) => (
-                          <div key={i} className="bg-slate-950 border border-slate-800 rounded-xl p-4">
-                            <div className="flex justify-between text-xs text-indigo-400 font-medium mb-1">
-                              <span>Q{q.qNum} • {q.topic}</span>
-                              <span>{q.marks} Marks</span>
+                        {selectedPaper.questions?.map((q, i) => (
+                          <div key={i} className="bg-slate-950/90 border border-white/10 rounded-2xl p-5">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold mb-2">
+                              <span className="text-indigo-400">
+                                Q{q.qNum} • {q.topic}
+                              </span>
+                              <span className="px-2.5 py-0.5 rounded-md bg-white/5 text-slate-300">
+                                {q.marks} Marks
+                              </span>
                             </div>
-                            <p className="text-sm font-semibold text-white mb-3">{q.questionText}</p>
-                            <div className="bg-slate-900/90 p-3 rounded-lg text-sm text-slate-300 whitespace-pre-line border-l-2 border-emerald-500">
+                            <p className="text-sm sm:text-base font-semibold text-white mb-3.5 leading-relaxed">
+                              {q.questionText}
+                            </p>
+                            <div className="bg-slate-900 border-l-4 border-emerald-500 p-4 rounded-r-xl text-sm text-slate-200 whitespace-pre-line leading-relaxed">
                               {q.answer}
                             </div>
                           </div>
@@ -561,8 +835,11 @@ export default function PaperVaultApp() {
                       </div>
                     </div>
                   ) : (
-                    <div className="h-full flex items-center justify-center bg-slate-900/30 border border-dashed border-slate-800 rounded-2xl p-12 text-slate-500 text-sm">
-                      Click a paper on the left to open its AI Answer Bank
+                    <div className="h-72 flex flex-col items-center justify-center bg-slate-900/30 border border-dashed border-white/15 rounded-3xl p-8 text-center">
+                      <FileText className="w-8 h-8 text-slate-600 mb-2" />
+                      <p className="text-slate-400 text-sm font-medium">
+                        Select any paper on the left to open its AI Answer Bank
+                      </p>
                     </div>
                   )}
                 </div>
