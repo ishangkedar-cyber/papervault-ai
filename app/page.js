@@ -62,7 +62,6 @@ export default function PaperVaultApp() {
   const [predicting, setPredicting] = useState(false);
   const [showPredAnswers, setShowPredAnswers] = useState(false);
 
-  // Load schools & papers from Supabase (with localStorage fallback)
   useEffect(() => {
     async function loadData() {
       setDbLoading(true);
